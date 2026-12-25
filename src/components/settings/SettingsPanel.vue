@@ -88,10 +88,10 @@ const layoutStore = useLayoutStore()
         <label class="setting-label">
           <input
             type="checkbox"
-            :checked="layoutStore.isBottomPanelVisible"
-            @change="layoutStore.togglePanel('bottomPanel')"
+            :checked="layoutStore.isBottomPanelCollapsed"
+            @change="layoutStore.toggleCollapsed('bottomPanel')"
           />
-          <span>Show assistant panel</span>
+          <span>Collapse assistant panel</span>
         </label>
       </div>
     </div>

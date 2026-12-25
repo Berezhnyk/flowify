@@ -75,15 +75,19 @@ function getSplitpanesHeight(): number {
 }
 
 // Bottom panel (vertical split)
+const COLLAPSED_BOTTOM_HEIGHT = 38
+
 const bottomPanelSize = computed(() => {
   if (!layoutStore.isBottomPanelVisible) return 0
 
-  const pixelHeight = layoutStore.panelSizes.bottom.height || 300
   const splitpanesHeight = getSplitpanesHeight()
+  const pixelHeight = layoutStore.isBottomPanelCollapsed
+    ? COLLAPSED_BOTTOM_HEIGHT
+    : layoutStore.panelSizes.bottom.height || 300
 
   const percentage = (pixelHeight / splitpanesHeight) * 100
 
-  return Math.max(10, Math.min(50, percentage))
+  return Math.max(2, Math.min(50, percentage))
 })
 
 const topPanelSize = computed(() => {
@@ -100,7 +104,7 @@ function onVerticalResize(event: any) {
   const panes = event.panes
   const splitpanesHeight = getSplitpanesHeight()
 
-  if (layoutStore.isBottomPanelVisible && panes[1]) {
+  if (layoutStore.isBottomPanelVisible && !layoutStore.isBottomPanelCollapsed && panes[1]) {
     const percentage = panes[1].size
     const pixelHeight = Math.round((percentage / 100) * splitpanesHeight)
 
@@ -121,7 +125,7 @@ function onRightResize(width: number) {
 </script>
 
 <template>
-  <div class="editor-layout">
+  <div class="editor-layout" :class="{ 'bottom-collapsed': layoutStore.isBottomPanelCollapsed }">
     <Splitpanes ref="verticalSplitpanesRef" horizontal @resized="onVerticalResize">
       <Pane :size="topPanelSize" :min-size="30">
         <div ref="overlayContainerRef" class="overlay-container">
@@ -159,7 +163,11 @@ function onRightResize(width: number) {
           </OverlayPanel>
         </div>
       </Pane>
-      <Pane v-if="layoutStore.isBottomPanelVisible" :size="bottomPanelSize" :min-size="10">
+      <Pane
+        v-if="layoutStore.isBottomPanelVisible"
+        :size="bottomPanelSize"
+        :min-size="layoutStore.isBottomPanelCollapsed ? 2 : 10"
+      >
         <BottomPanel />
       </Pane>
     </Splitpanes>
@@ -201,6 +209,11 @@ function onRightResize(width: number) {
 :deep(.splitpanes--horizontal > .splitpanes__splitter) {
   height: 3px;
   cursor: row-resize;
+}
+
+.editor-layout.bottom-collapsed :deep(.splitpanes__splitter) {
+  display: none;
+  pointer-events: none;
 }
 
 :deep(.splitpanes__pane) {

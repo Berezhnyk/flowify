@@ -27,6 +27,7 @@ export const useLayoutStore = defineStore('layout', () => {
   const collapsed = ref<PanelCollapsed>({
     leftPanel: false,
     rightPanel: false,
+    bottomPanel: false,
   })
 
   const theme = ref<'light' | 'dark'>('dark')
@@ -45,6 +46,7 @@ export const useLayoutStore = defineStore('layout', () => {
   const isBottomPanelVisible = computed(() => visibility.value.bottomPanel)
   const isLeftPanelCollapsed = computed(() => collapsed.value.leftPanel)
   const isRightPanelCollapsed = computed(() => collapsed.value.rightPanel)
+  const isBottomPanelCollapsed = computed(() => collapsed.value.bottomPanel)
   const currentTheme = computed(() => theme.value)
   const isGridVisible = computed(() => showGrid.value)
   const currentGridSize = computed(() => gridSize.value)
@@ -107,7 +109,7 @@ export const useLayoutStore = defineStore('layout', () => {
     collapsed.value[panel] = isCollapsed
 
     // If expanding, restore the expanded size
-    if (!isCollapsed) {
+    if (!isCollapsed && panel !== 'bottomPanel') {
       const panelKey = panel === 'leftPanel' ? 'left' : 'right'
       setPanelSize(panelKey, { width: expandedSizes.value[panelKey] })
     }
@@ -136,6 +138,7 @@ export const useLayoutStore = defineStore('layout', () => {
     collapsed.value = {
       leftPanel: false,
       rightPanel: false,
+      bottomPanel: false,
     }
   }
 
@@ -165,6 +168,7 @@ export const useLayoutStore = defineStore('layout', () => {
     isBottomPanelVisible,
     isLeftPanelCollapsed,
     isRightPanelCollapsed,
+    isBottomPanelCollapsed,
     currentTheme,
     isGridVisible,
     currentGridSize,

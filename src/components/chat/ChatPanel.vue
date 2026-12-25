@@ -5,6 +5,7 @@ import { useChatStore } from '@/stores/chat'
 import { useTabsStore } from '@/stores/tabs'
 import { useAIStore } from '@/stores/ai'
 import { useContextStore } from '@/stores/context'
+import { useLayoutStore } from '@/stores/layout'
 import ChatMessage from './ChatMessage.vue'
 import ChatInput from './ChatInput.vue'
 import ContextIndicator from './ContextIndicator.vue'
@@ -25,6 +26,11 @@ const chatStore = useChatStore()
 const tabsStore = useTabsStore()
 const aiStore = useAIStore()
 const contextStore = useContextStore()
+const layoutStore = useLayoutStore()
+
+function toggleCollapse() {
+  layoutStore.toggleCollapsed('bottomPanel')
+}
 
 const messagesContainer = ref<HTMLDivElement | null>(null)
 const lastUserMessage = ref<string>('')
@@ -512,15 +518,28 @@ function handleTemplateSelected(template: DiagramTemplate) {
 <template>
   <div class="chat-panel">
     <div class="chat-header">
-      <h3 class="chat-title">AI Assistant</h3>
-      <button
-        @click="handleClearConversation"
-        class="clear-button"
-        title="Clear conversation"
-        :disabled="chatStore.messageHistory.length === 0"
-      >
-        🗑️ Clear
-      </button>
+      <div class="chat-header-title">
+        <button
+          @click="toggleCollapse"
+          class="collapse-button"
+          title="Collapse assistant panel (Ctrl+Shift+A)"
+          aria-label="Collapse assistant panel"
+        >
+          ▾
+        </button>
+        <h3 class="chat-title">AI Assistant</h3>
+        <span class="message-count">{{ chatStore.messageHistory.length }} messages</span>
+      </div>
+      <div class="chat-header-actions">
+        <button
+          @click="handleClearConversation"
+          class="clear-button"
+          title="Clear conversation"
+          :disabled="chatStore.messageHistory.length === 0"
+        >
+          🗑️ Clear
+        </button>
+      </div>
     </div>
 
     <ContextIndicator
@@ -583,11 +602,45 @@ function handleTemplateSelected(template: DiagramTemplate) {
   background-color: var(--color-surface);
 }
 
+.chat-header-title {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.chat-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
 .chat-title {
   margin: 0;
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-medium);
   color: var(--color-text-primary);
+}
+
+.message-count {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.collapse-button {
+  padding: 4px 8px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  border: none;
+  border-radius: var(--border-radius-sm);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  transition: all var(--transition-fast);
+}
+
+.collapse-button:hover {
+  background-color: var(--color-surface-elevated);
+  color: var(--color-primary);
 }
 
 .clear-button {

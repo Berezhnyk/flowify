@@ -211,6 +211,12 @@ export const usePersistenceStore = defineStore('persistence', () => {
           })
         }
 
+        // Migrate old hidden assistant state to collapsed (panel is now always visible as a bar)
+        if (layout.visibility?.bottomPanel === false) {
+          layoutStore.visibility.bottomPanel = true
+          layoutStore.collapsed.bottomPanel = true
+        }
+
         // Update collapsed state
         if (layout.collapsed) {
           if (layout.collapsed.leftPanel !== undefined) {
@@ -218,6 +224,9 @@ export const usePersistenceStore = defineStore('persistence', () => {
           }
           if (layout.collapsed.rightPanel !== undefined) {
             layoutStore.setCollapsed('rightPanel', layout.collapsed.rightPanel)
+          }
+          if (layout.collapsed.bottomPanel !== undefined) {
+            layoutStore.setCollapsed('bottomPanel', layout.collapsed.bottomPanel)
           }
         }
 

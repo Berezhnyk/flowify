@@ -27,6 +27,7 @@ export interface PanelVisibility {
 export interface PanelCollapsed {
   leftPanel: boolean
   rightPanel: boolean
+  bottomPanel: boolean
 }
 
 export interface LayoutState {

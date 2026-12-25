@@ -17,6 +17,9 @@ const diagramType = computed(() => {
   return DIAGRAM_TYPE_LABELS[type] ?? type ?? 'Unknown'
 })
 const hasUnsavedChanges = computed(() => tabsStore.activeTab?.hasUnsavedChanges ?? false)
+const assistantExpanded = computed(
+  () => layoutStore.isBottomPanelVisible && !layoutStore.isBottomPanelCollapsed
+)
 
 const showSettings = ref(false)
 const typeChanged = ref(false)
@@ -36,7 +39,9 @@ function toggleSettings() {
 }
 
 function toggleAssistantPanel() {
-  layoutStore.togglePanel('bottomPanel')
+  const collapse = assistantExpanded.value
+  layoutStore.showPanel('bottomPanel')
+  layoutStore.setCollapsed('bottomPanel', collapse)
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -91,13 +96,27 @@ onUnmounted(() => {
 
       <button
         class="toolbar-button assistant-toggle"
-        :class="{ 'is-active': layoutStore.isBottomPanelVisible }"
-        :title="`${layoutStore.isBottomPanelVisible ? 'Hide' : 'Show'} assistant (Ctrl+Shift+A)`"
-        :aria-label="layoutStore.isBottomPanelVisible ? 'Hide assistant' : 'Show assistant'"
-        :aria-pressed="layoutStore.isBottomPanelVisible"
+        :class="{ 'is-active': assistantExpanded }"
+        :title="`${assistantExpanded ? 'Collapse' : 'Expand'} assistant (Ctrl+Shift+A)`"
+        :aria-label="assistantExpanded ? 'Collapse assistant' : 'Expand assistant'"
+        :aria-expanded="assistantExpanded"
         @click="toggleAssistantPanel"
       >
-        💬
+        <svg
+          class="assistant-icon"
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <rect x="1.75" y="2.25" width="12.5" height="11.5" rx="1.75" />
+          <line x1="1.75" y1="9.25" x2="14.25" y2="9.25" />
+        </svg>
+        <span class="assistant-label">Assistant</span>
       </button>
 
       <button
@@ -276,6 +295,19 @@ onUnmounted(() => {
   cursor: not-allowed;
 }
 
+.assistant-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+}
+
+.assistant-label {
+  line-height: 1;
+}
+
 .assistant-toggle.is-active {
   background-color: rgba(33, 150, 243, 0.16);
   border-color: var(--color-primary);
@@ -283,8 +315,9 @@ onUnmounted(() => {
 }
 
 .assistant-toggle:not(.is-active) {
-  opacity: 0.55;
+  opacity: 0.75;
   border-style: dashed;
+  background-color: var(--color-surface-elevated);
 }
 
 .assistant-toggle:hover:not(:disabled) {
