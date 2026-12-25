@@ -62,6 +62,19 @@ The application will be available at `http://localhost:5173`
 npm run build
 ```
 
+### Desktop App (Electron)
+
+Flowify can be packaged as a native desktop application with Electron.
+
+```bash
+npm run dev:desktop    # Run the desktop app in development (Vite + Electron)
+npm run build:desktop  # Build installers into release/
+npm run pack:desktop   # Build an unpacked app into release/ without installers
+npm run start:desktop  # Launch the unpacked desktop build
+```
+
+Installers are generated for the current platform (Windows: NSIS installer and portable `.exe`, macOS: `.dmg`, Linux: `.AppImage`) and written to the `release/` directory.
+
 ## AI Configuration
 
 To use the AI assistant, configure your preferred provider in the Settings panel:
@@ -94,6 +107,11 @@ npm run build        # Type-check and build for production
 npm run type-check   # Run TypeScript type checking
 npm run format       # Format code with Prettier
 npm run preview      # Preview production build
+
+npm run dev:desktop    # Run desktop app in development
+npm run build:desktop  # Build desktop installers
+npm run pack:desktop   # Build unpacked desktop app
+npm run start:desktop  # Launch unpacked desktop app
 ```
 
 ## Tech Stack
@@ -104,6 +122,7 @@ npm run preview      # Preview production build
 - **Editor**: CodeMirror 6
 - **Diagrams**: Mermaid.js
 - **Layout**: Splitpanes
+- **Desktop**: Electron (packaged with electron-builder)
 
 ## Supported Diagram Types
 
