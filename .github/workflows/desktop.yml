@@ -1,0 +1,128 @@
+name: Desktop app
+
+# Builds Flowify's Electron installers and publishes auto-updatable releases.
+# - a tag v1.2.3 builds the installers and uploads them, with the updater metadata
+#   (latest.yml, latest-linux.yml, latest-mac.yml and blockmaps), to a draft GitHub Release;
+#   publishing that draft is what makes installed apps offer the update
+# - pull requests and manual runs build unsigned installers, to catch build breaks
+#
+# No signing secrets are set up yet (DBober uses Apple and Azure signing secrets), so Windows
+# and macOS builds are unsigned: SmartScreen warns on Windows and macOS auto-update only works
+# once the app is Developer ID signed.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "electron/**"
+      - "electron-builder.yml"
+      - "src/**"
+      - "public/**"
+      - "index.html"
+      - "vite.config.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            artifact: windows
+            os: windows-latest
+            builder_args: --win
+          - name: macOS (universal)
+            artifact: macos
+            os: macos-latest
+            builder_args: --mac --universal
+          - name: Linux
+            artifact: linux
+            os: ubuntu-22.04
+            builder_args: --linux
+    runs-on: ${{ matrix.os }}
+    env:
+      RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: The tag matches the app version
+        if: env.RELEASE == 'true'
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+
+      - run: npm ci
+
+      - name: Build
+        shell: bash
+        run: |
+          npm run type-check
+          npm run build:electron
+          npm run build:renderer:desktop
+          npx electron-builder ${{ matrix.builder_args }} --publish never
+
+      - name: Keep the installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: flowify-${{ matrix.artifact }}
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.zip
+            release/*.AppImage
+            release/*.blockmap
+            release/latest*.yml
+          retention-days: 7
+          if-no-files-found: error
+
+  release:
+    name: Draft GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: flowify-*
+          path: artifacts
+
+      - name: Create the draft release and upload the installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          files=()
+          while IFS= read -r -d '' file; do
+            files+=("$file")
+          done < <(find artifacts -type f -print0)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::No installer artifacts were downloaded"
+            exit 1
+          fi
+          version="${GITHUB_REF_NAME#v}"
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
+              --title "Flowify v${version}" \
+              --notes "Desktop build of Flowify v${version}. Installed apps offer this update once the release is published."
+          fi
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber

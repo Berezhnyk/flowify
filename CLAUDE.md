@@ -17,6 +17,12 @@ npm run format       # Format code with Prettier
 npm run preview      # Preview production build locally
 ```
 
+## Desktop & Releases
+
+Flowify's Electron build lives in `electron/` (`main.ts`, `preload.ts`), is bundled with esbuild (`npm run build:electron`), and is packaged by electron-builder (`electron-builder.yml`, output `release/`). The main process uses `electron-updater` to check GitHub Releases on launch and once a day in packaged builds, prompting via native dialogs and exposing status over the `window.flowify.updates` IPC bridge. Dev runs stay quiet.
+
+The `Desktop app` workflow (`.github/workflows/desktop.yml`) runs on `v*` tags, checks that the tag matches `package.json`'s `version`, builds Windows/macOS/Linux installers, and uploads them plus updater metadata to a **draft** GitHub Release. Publish the draft to ship the update. Bump the version in `package.json` and `package-lock.json` before tagging. See the README's "Desktop releases and auto-update" section for the full steps and current signing caveats.
+
 ## Application Features
 
 ### Core Features

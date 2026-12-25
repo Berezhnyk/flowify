@@ -17,6 +17,14 @@ files:
 asar: true
 npmRebuild: false
 
+# electron-updater reads app-update.yml (generated from this config) and checks
+# GitHub Releases for latest.yml / latest-linux.yml / latest-mac.yml.
+publish:
+  provider: github
+  owner: Berezhnyk
+  repo: flowify
+  releaseType: draft
+
 win:
   target:
     - target: nsis
@@ -40,8 +48,15 @@ nsis:
 mac:
   target:
     - dmg
+    # Required by electron-updater on macOS (the updater downloads the zip).
+    - zip
   category: public.app-category.developer-tools
   artifactName: ${productName}-${version}-${arch}.${ext}
+  # Ad-hoc signing so Apple Silicon builds can be opened without a Developer ID
+  # certificate. Replace with a Developer ID identity (and notarization) when
+  # signing is set up; macOS auto-update also needs a signed app.
+  identity: '-'
+  hardenedRuntime: false
 
 linux:
   target:

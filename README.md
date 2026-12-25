@@ -85,7 +85,20 @@ npm run pack:desktop   # Build an unpacked app into release/ without installers
 npm run start:desktop  # Launch the unpacked desktop build
 ```
 
-Installers are generated for the current platform (Windows: NSIS installer and portable `.exe`, macOS: `.dmg`, Linux: `.AppImage`) and written to the `release/` directory.
+Installers are generated for the current platform (Windows: NSIS installer and portable `.exe`, macOS: `.dmg` and `.zip`, Linux: `.AppImage`) and written to the `release/` directory.
+
+#### Desktop releases and auto-update
+
+Packaged builds check GitHub Releases on launch and once a day, then prompt before downloading an update and before restarting to install it. Development runs (`npm run dev:desktop`) never check for updates. On Windows the NSIS installer updates itself (the portable `.exe` does not); on Linux only the AppImage updates itself.
+
+The `Desktop app` workflow (`.github/workflows/desktop.yml`) runs on `v*` tags:
+
+1. Bump `version` in `package.json` (and `package-lock.json`, e.g. `npm version patch --no-git-tag-version`) and commit it.
+2. Tag that commit with the same version, e.g. `git tag v1.0.1 && git push origin main v1.0.1`. The workflow fails if the tag and `package.json` version disagree.
+3. The workflow builds Windows (NSIS + portable), macOS universal (`.dmg` + `.zip`) and Linux (`.AppImage`), and uploads the installers together with `latest.yml`, `latest-linux.yml`, `latest-mac.yml` and `.blockmap` files to a **draft** GitHub Release.
+4. Review and publish the draft release. Installed apps only see the update once the release is published.
+
+Only `GITHUB_TOKEN` (`contents: write`) is needed; no signing secrets are configured yet. Windows builds are unsigned, so SmartScreen may warn (updates still install). macOS builds are ad-hoc signed so they can be opened, but macOS auto-update requires a Developer ID signed app; add signing secrets later to enable it.
 
 ## AI Configuration
 

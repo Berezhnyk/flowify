@@ -1,11 +1,35 @@
 /// <reference types="vite/client" />
 
+type FlowifyUpdateState =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'not-available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error'
+
+interface FlowifyUpdateStatus {
+  state: FlowifyUpdateState
+  currentVersion: string
+  availableVersion?: string
+  percent?: number
+  error?: string
+}
+
 interface FlowifyDesktopBridge {
   isDesktop: true
   platform: string
   versions: {
     electron: string
     chrome: string
+  }
+  updates: {
+    getStatus: () => Promise<FlowifyUpdateStatus>
+    check: () => Promise<FlowifyUpdateStatus>
+    download: () => Promise<FlowifyUpdateStatus>
+    install: () => Promise<boolean>
+    onStatus: (listener: (status: FlowifyUpdateStatus) => void) => () => void
   }
 }
 
