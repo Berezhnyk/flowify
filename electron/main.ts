@@ -9,6 +9,7 @@ import {
   type MessageBoxOptions,
 } from 'electron'
 import { autoUpdater, type ProgressInfo, type UpdateInfo } from 'electron-updater'
+import fs from 'node:fs'
 import path from 'node:path'
 
 const isMac = process.platform === 'darwin'
@@ -43,6 +44,26 @@ let prompting = false
 let manualCheck = false
 let declinedVersion: string | null = null
 let updateTimer: NodeJS.Timeout | null = null
+
+function logUpdater(level: string, message: unknown): void {
+  const line = `[${new Date().toISOString()}] [${level}] ${
+    message instanceof Error ? message.stack ?? message.message : String(message)
+  }\n`
+  if (level === 'error') {
+    console.error('[updater]', message)
+  } else if (level === 'warn') {
+    console.warn('[updater]', message)
+  } else {
+    console.log('[updater]', message)
+  }
+  try {
+    const dir = app.getPath('userData')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.appendFileSync(path.join(dir, 'updater.log'), line)
+  } catch {
+    // Logging must never break the updater.
+  }
+}
 
 // Desktop builds update from GitHub Releases (the publish config in electron-builder.yml).
 // Development runs, and Linux builds not running as an AppImage, stay quiet.
@@ -172,7 +193,7 @@ async function handleUpdateDownloaded(info: UpdateInfo): Promise<void> {
       title: 'Update Ready',
       message: `Flowify ${info.version} is ready to install`,
       detail:
-        'Restart Flowify to finish installing the update. If you choose Later, the update installs the next time you quit Flowify.',
+        'Restart Flowify to install the update now. Flowify will relaunch automatically. If you choose Later, the update installs the next time you quit Flowify.',
       buttons: ['Restart Now', 'Later'],
       defaultId: 0,
       cancelId: 1,
@@ -183,7 +204,8 @@ async function handleUpdateDownloaded(info: UpdateInfo): Promise<void> {
     prompting = false
   }
   if (restart) {
-    setImmediate(() => autoUpdater.quitAndInstall())
+    // Silent (/S) + force relaunch: installs without opening the NSIS wizard.
+    setImmediate(() => autoUpdater.quitAndInstall(true, true))
   }
 }
 
@@ -209,7 +231,8 @@ function initAutoUpdater(): void {
     if (updateStatus.state !== 'downloaded') {
       return false
     }
-    setImmediate(() => autoUpdater.quitAndInstall())
+    // Silent (/S) + force relaunch: installs without opening the NSIS wizard.
+    setImmediate(() => autoUpdater.quitAndInstall(true, true))
     return true
   })
 
@@ -221,10 +244,10 @@ function initAutoUpdater(): void {
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.disableWebInstaller = true
   autoUpdater.logger = {
-    info: (message?: unknown) => console.log('[updater]', message),
-    warn: (message?: unknown) => console.warn('[updater]', message),
-    error: (message?: unknown) => console.error('[updater]', message),
-    debug: (message: string) => console.debug('[updater]', message),
+    info: (message?: unknown) => logUpdater('info', message),
+    warn: (message?: unknown) => logUpdater('warn', message),
+    error: (message?: unknown) => logUpdater('error', message),
+    debug: (message?: unknown) => logUpdater('debug', message),
   }
 
   autoUpdater.on('checking-for-update', () => {
@@ -271,7 +294,7 @@ function initAutoUpdater(): void {
   })
 
   autoUpdater.on('error', (error: Error) => {
-    console.error('[updater]', error)
+    logUpdater('error', error)
     setUpdateStatus({ state: 'error', error: error?.message ?? String(error) })
     if (manualCheck) {
       manualCheck = false
@@ -400,6 +423,18 @@ function buildMenu(): void {
               {
                 label: 'Check for Updates...',
                 click: () => void checkForUpdates(true),
+              },
+              {
+                label: 'About Flowify',
+                click: () => {
+                  void showMessage({
+                    type: 'info',
+                    title: 'About Flowify',
+                    message: `Flowify ${app.getVersion()}`,
+                    detail: 'A UML diagram editor with AI-powered assistance.',
+                    buttons: ['OK'],
+                  })
+                },
               },
             ],
           },
