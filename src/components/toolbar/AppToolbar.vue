@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useTabsStore } from '@/stores/tabs'
 import { useLayoutStore } from '@/stores/layout'
 import FileOperations from './FileOperations.vue'
@@ -23,6 +23,38 @@ const showSettings = ref(false)
 function toggleSettings() {
   showSettings.value = !showSettings.value
 }
+
+function toggleAssistantPanel() {
+  layoutStore.togglePanel('bottomPanel')
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.isContentEditable) return true
+
+  const tagName = target.tagName
+  if (tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT') return true
+
+  return Boolean(target.closest('.cm-editor'))
+}
+
+function handleKeyDown(event: KeyboardEvent) {
+  if (event.repeat) return
+  if (!(event.ctrlKey || event.metaKey) || !event.shiftKey) return
+  if (event.key.toLowerCase() !== 'a') return
+  if (isEditableTarget(event.target)) return
+
+  event.preventDefault()
+  toggleAssistantPanel()
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleKeyDown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeyDown)
+})
 </script>
 
 <template>
@@ -45,6 +77,17 @@ function toggleSettings() {
       <FileOperations />
 
       <div class="toolbar-divider"></div>
+
+      <button
+        class="toolbar-button assistant-toggle"
+        :class="{ 'is-active': layoutStore.isBottomPanelVisible }"
+        :title="`${layoutStore.isBottomPanelVisible ? 'Hide' : 'Show'} assistant (Ctrl+Shift+A)`"
+        :aria-label="layoutStore.isBottomPanelVisible ? 'Hide assistant' : 'Show assistant'"
+        :aria-pressed="layoutStore.isBottomPanelVisible"
+        @click="toggleAssistantPanel"
+      >
+        💬
+      </button>
 
       <button
         class="toolbar-button"
@@ -192,6 +235,21 @@ function toggleSettings() {
 .toolbar-button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.assistant-toggle.is-active {
+  background-color: rgba(33, 150, 243, 0.16);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.assistant-toggle:not(.is-active) {
+  opacity: 0.55;
+  border-style: dashed;
+}
+
+.assistant-toggle:hover:not(:disabled) {
+  opacity: 1;
 }
 
 .settings-modal-overlay {

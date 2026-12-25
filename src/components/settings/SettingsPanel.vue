@@ -91,7 +91,7 @@ const layoutStore = useLayoutStore()
             :checked="layoutStore.isBottomPanelVisible"
             @change="layoutStore.togglePanel('bottomPanel')"
           />
-          <span>Show bottom panel</span>
+          <span>Show assistant panel</span>
         </label>
       </div>
     </div>
