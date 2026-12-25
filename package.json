@@ -1,6 +1,6 @@
 {
   "name": "flowify",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "A UML diagram editor with AI-powered assistance",
   "author": "Ivan Berezhnyk <ivanberezhnyk@gmail.com>",
   "license": "MIT",
