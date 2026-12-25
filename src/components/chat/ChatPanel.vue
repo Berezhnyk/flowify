@@ -1,22 +1,36 @@
 <script setup lang="ts">
 import { ref, nextTick, watch, onMounted } from 'vue'
+import { useDebounceFn } from '@vueuse/core'
 import { useChatStore } from '@/stores/chat'
 import { useTabsStore } from '@/stores/tabs'
 import { useAIStore } from '@/stores/ai'
+import { useContextStore } from '@/stores/context'
 import ChatMessage from './ChatMessage.vue'
 import ChatInput from './ChatInput.vue'
+import ContextIndicator from './ContextIndicator.vue'
 import { AIServiceFactory } from '@/services/ai'
-import type { AIRequest } from '@/types'
-import { AIError } from '@/types'
+import {
+  readTextFile,
+  getEntriesFromDataTransfer,
+  readDirectory,
+  type FileWithPath,
+} from '@/utils/fileReader'
+import { parseGitHubUrl } from '@/utils/github'
+import { fetchGitHubRepo } from '@/services/github'
+import { ContextLoadingState } from '@/types'
+import type { AIRequest, DiagramTemplate } from '@/types'
+import { AIError, ContextSource } from '@/types'
 
 const chatStore = useChatStore()
 const tabsStore = useTabsStore()
 const aiStore = useAIStore()
+const contextStore = useContextStore()
 
 const messagesContainer = ref<HTMLDivElement | null>(null)
 const lastUserMessage = ref<string>('')
 const showRetry = ref(false)
 const isRetrying = ref(false)
+const isConnecting = ref(false)
 const abortController = ref<AbortController | null>(null)
 
 // Sync active tab with chat store
@@ -50,6 +64,9 @@ async function scrollToBottom() {
   }
 }
 
+// Debounced scroll for streaming - prevents jank on fast token arrival
+const debouncedScrollToBottom = useDebounceFn(scrollToBottom, 100)
+
 function handleStopGeneration() {
   if (abortController.value) {
     abortController.value.abort()
@@ -63,6 +80,7 @@ async function handleSendMessage(message: string) {
   showRetry.value = false
   chatStore.addUserMessage(message)
   chatStore.setTyping(true)
+  isConnecting.value = true
 
   // Create new abort controller for this request
   abortController.value = new AbortController()
@@ -75,6 +93,7 @@ async function handleSendMessage(message: string) {
       'Please configure your AI provider in Settings to use the chat feature. Go to Settings > AI Assistant Configuration to set up your API key.'
     )
     chatStore.setTyping(false)
+    isConnecting.value = false
     abortController.value = null
     await scrollToBottom()
     return
@@ -86,6 +105,7 @@ async function handleSendMessage(message: string) {
     if (!activeTab) {
       chatStore.addAssistantMessage('No active diagram tab. Please create or open a diagram first.')
       chatStore.setTyping(false)
+      isConnecting.value = false
       abortController.value = null
       await scrollToBottom()
       return
@@ -94,6 +114,7 @@ async function handleSendMessage(message: string) {
     const context = {
       type: activeTab.diagram.type,
       content: activeTab.diagram.content,
+      codebaseContext: contextStore.hasContext ? contextStore.contextForAI : undefined,
     }
 
     // Create AI service
@@ -120,6 +141,11 @@ async function handleSendMessage(message: string) {
     // Stream response
     await aiService.streamResponse(request, (chunk) => {
       if (!chunk.done) {
+        // First chunk received - no longer connecting
+        if (isConnecting.value) {
+          isConnecting.value = false
+        }
+
         streamedContent += chunk.content
         // Estimate tokens (~4 chars per token for English text)
         tokenCount = Math.ceil(streamedContent.length / 4)
@@ -131,8 +157,8 @@ async function handleSendMessage(message: string) {
           lastMsg.content = streamedContent
         }
 
-        // Auto-scroll during streaming
-        scrollToBottom()
+        // Auto-scroll during streaming (debounced to prevent jank)
+        debouncedScrollToBottom()
       }
     }, abortController.value.signal)
 
@@ -201,6 +227,7 @@ async function handleSendMessage(message: string) {
     showRetry.value = true
   } finally {
     chatStore.setTyping(false)
+    isConnecting.value = false
     abortController.value = null
     await scrollToBottom()
   }
@@ -253,6 +280,7 @@ async function handleRetry() {
     const context = {
       type: activeTab.diagram.type,
       content: activeTab.diagram.content,
+      codebaseContext: contextStore.hasContext ? contextStore.contextForAI : undefined,
     }
 
     // Create AI service
@@ -290,8 +318,8 @@ async function handleRetry() {
           lastMsg.content = streamedContent
         }
 
-        // Auto-scroll during streaming
-        scrollToBottom()
+        // Auto-scroll during streaming (debounced to prevent jank)
+        debouncedScrollToBottom()
       }
     }, abortController.value.signal)
 
@@ -378,6 +406,107 @@ function handleClearConversation() {
     lastUserMessage.value = ''
   }
 }
+
+// Simple language detection by file extension
+function detectLanguage(filename: string): string {
+  const ext = filename.split('.').pop()?.toLowerCase() || ''
+  const langMap: Record<string, string> = {
+    ts: 'typescript',
+    tsx: 'typescript',
+    js: 'javascript',
+    jsx: 'javascript',
+    vue: 'vue',
+    py: 'python',
+    java: 'java',
+    go: 'go',
+    rs: 'rust',
+    rb: 'ruby',
+    php: 'php',
+    css: 'css',
+    scss: 'scss',
+    html: 'html',
+    json: 'json',
+    md: 'markdown',
+    yaml: 'yaml',
+    yml: 'yaml',
+    c: 'c',
+    cpp: 'cpp',
+    h: 'c',
+    hpp: 'cpp',
+    cs: 'csharp',
+    swift: 'swift',
+    kt: 'kotlin',
+    scala: 'scala',
+    sql: 'sql',
+    sh: 'shell',
+    bash: 'shell',
+    xml: 'xml',
+    toml: 'toml',
+  }
+  return langMap[ext] || 'plaintext'
+}
+
+async function processFiles(filesWithPath: FileWithPath[]) {
+  for (const { file, path } of filesWithPath) {
+    const result = await readTextFile(file)
+
+    if (!result.success) {
+      // Skip binary files silently
+      continue
+    }
+
+    contextStore.addFile({
+      name: file.name,
+      path,
+      content: result.content,
+      language: detectLanguage(file.name),
+      size: result.content.length,
+      source: ContextSource.LOCAL,
+    })
+  }
+}
+
+async function handleDataDropped(dataTransfer: DataTransfer) {
+  const entries = getEntriesFromDataTransfer(dataTransfer)
+
+  // If no entries (fallback for browsers without webkitGetAsEntry)
+  if (entries.length === 0) {
+    const files = Array.from(dataTransfer.files)
+    const filesWithPath: FileWithPath[] = files.map((file) => ({ file, path: file.name }))
+    await processFiles(filesWithPath)
+    return
+  }
+
+  // Process entries (can include folders)
+  for (const entry of entries) {
+    const filesWithPath = await readDirectory(entry)
+    await processFiles(filesWithPath)
+  }
+}
+
+async function handleGitHubUrl(url: string) {
+  const repo = parseGitHubUrl(url)
+  if (!repo) return
+
+  contextStore.setGitHubRepo(repo)
+  contextStore.setLoading(ContextLoadingState.LOADING)
+  contextStore.setError(null)
+
+  try {
+    const files = await fetchGitHubRepo(repo)
+    contextStore.addFiles(files)
+    contextStore.setLoading(ContextLoadingState.IDLE)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to fetch repository'
+    contextStore.setError(message)
+  }
+}
+
+function handleTemplateSelected(template: DiagramTemplate) {
+  if (tabsStore.activeTabId) {
+    tabsStore.updateTabContent(tabsStore.activeTabId, template.code)
+  }
+}
 </script>
 
 <template>
@@ -394,6 +523,10 @@ function handleClearConversation() {
       </button>
     </div>
 
+    <ContextIndicator
+      v-if="contextStore.hasContext || contextStore.loadingState !== ContextLoadingState.IDLE"
+    />
+
     <div ref="messagesContainer" class="messages-container">
       <ChatMessage
         v-for="message in chatStore.messageHistory"
@@ -403,9 +536,14 @@ function handleClearConversation() {
       />
 
       <div v-if="chatStore.isTyping" class="typing-indicator">
-        <span></span>
-        <span></span>
-        <span></span>
+        <template v-if="isConnecting">
+          <span class="connecting-text">Connecting to AI...</span>
+        </template>
+        <template v-else>
+          <span></span>
+          <span></span>
+          <span></span>
+        </template>
       </div>
 
       <div v-if="showRetry && !chatStore.isTyping" class="retry-container">
@@ -418,8 +556,12 @@ function handleClearConversation() {
 
     <ChatInput
       :is-generating="chatStore.isTyping"
+      :has-context="contextStore.hasContext"
       @send="handleSendMessage"
       @stop="handleStopGeneration"
+      @data-dropped="handleDataDropped"
+      @github-url="handleGitHubUrl"
+      @template-selected="handleTemplateSelected"
     />
   </div>
 </template>
@@ -486,6 +628,22 @@ function handleClearConversation() {
   display: flex;
   gap: 4px;
   padding: var(--spacing-sm);
+}
+
+.connecting-text {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 .typing-indicator span {
