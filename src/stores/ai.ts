@@ -73,6 +73,19 @@ interface AISettings {
   separateConversationsPerTab: boolean
 }
 
+export const MAX_TOKENS_MIN = 256
+export const MAX_TOKENS_LIMITS: Record<AIProvider, number> = {
+  [AIProvider.OPENAI]: 8192,
+  [AIProvider.ANTHROPIC]: 8192,
+  [AIProvider.LM_STUDIO]: 128000,
+}
+
+export function clampMaxTokensForProvider(provider: AIProvider, value: number): number {
+  const numeric = Number.isFinite(value) ? Math.round(value) : 2000
+  const limit = MAX_TOKENS_LIMITS[provider] ?? MAX_TOKENS_LIMITS[AIProvider.OPENAI]
+  return Math.max(MAX_TOKENS_MIN, Math.min(limit, numeric))
+}
+
 export const useAIStore = defineStore('ai', () => {
   // Default configuration
   const defaultConfig: AIConfig = {
@@ -89,10 +102,45 @@ export const useAIStore = defineStore('ai', () => {
   // Load configuration from localStorage
   const storage = useLocalStorage<AIConfig>('flowify-ai-config', defaultConfig)
   const settingsStorage = useLocalStorage<AISettings>('flowify-ai-settings', defaultSettings)
+  const apiKeysStorage = useLocalStorage<Partial<Record<AIProvider, string>>>(
+    'flowify-ai-api-keys',
+    {}
+  )
 
   // State
   const config = ref<AIConfig>(storage.data.value)
   const settings = ref<AISettings>(settingsStorage.data.value)
+  const apiKeys = apiKeysStorage.data
+
+  // Normalize loaded config and migrate any legacy single-provider API key.
+  {
+    const normalizedMaxTokens = clampMaxTokensForProvider(
+      config.value.provider,
+      config.value.maxTokens ?? 2000
+    )
+    if (config.value.maxTokens !== normalizedMaxTokens) {
+      config.value = { ...config.value, maxTokens: normalizedMaxTokens }
+      storage.save(config.value)
+    }
+
+    const keys = { ...(apiKeys.value || {}) }
+    if (config.value.apiKey) {
+      if (config.value.provider === AIProvider.LM_STUDIO) {
+        // LM Studio does not use an API key; preserve a leftover key for OpenAI.
+        if (!keys[AIProvider.OPENAI]) {
+          keys[AIProvider.OPENAI] = config.value.apiKey
+        }
+        delete config.value.apiKey
+        storage.save(config.value)
+      } else {
+        keys[config.value.provider] = config.value.apiKey
+      }
+    }
+    if (Object.keys(keys).length > 0) {
+      apiKeys.value = keys
+      apiKeysStorage.save(keys)
+    }
+  }
   const lmStudioModels = ref<AIModel[]>([])
   const lmStudioModelsLoading = ref(false)
   const lmStudioModelsError = ref<string | null>(null)
@@ -130,13 +178,37 @@ export const useAIStore = defineStore('ai', () => {
 
   // Actions
   function setProvider(provider: AIProvider) {
-    config.value.provider = provider
+    const previousProvider = config.value.provider
+    if (previousProvider !== provider) {
+      const keys = { ...(apiKeys.value || {}) }
+      if (config.value.apiKey) {
+        keys[previousProvider] = config.value.apiKey
+      }
+      if (config.value.apiKey || keys[previousProvider]) {
+        apiKeys.value = keys
+        apiKeysStorage.save(keys)
+      }
+
+      config.value.provider = provider
+      const nextKey = provider === AIProvider.LM_STUDIO ? undefined : keys[provider]
+      if (nextKey) {
+        config.value.apiKey = nextKey
+      } else {
+        delete config.value.apiKey
+      }
+    } else {
+      config.value.provider = provider
+    }
     // Set default model for providers with a static model list
     const models = AVAILABLE_MODELS[provider]
     const firstModel = models?.[0]
     if (firstModel) {
       config.value.model = firstModel.id
     }
+    config.value.maxTokens = clampMaxTokensForProvider(
+      provider,
+      config.value.maxTokens ?? 2000
+    )
     storage.save(config.value)
   }
 
@@ -181,6 +253,11 @@ export const useAIStore = defineStore('ai', () => {
 
   function setApiKey(apiKey: string) {
     config.value.apiKey = apiKey
+    if (config.value.provider !== AIProvider.LM_STUDIO) {
+      const keys = { ...(apiKeys.value || {}), [config.value.provider]: apiKey }
+      apiKeys.value = keys
+      apiKeysStorage.save(keys)
+    }
     storage.save(config.value)
   }
 
@@ -195,7 +272,7 @@ export const useAIStore = defineStore('ai', () => {
   }
 
   function setMaxTokens(maxTokens: number) {
-    config.value.maxTokens = maxTokens
+    config.value.maxTokens = clampMaxTokensForProvider(config.value.provider, maxTokens)
     storage.save(config.value)
   }
 
@@ -206,6 +283,12 @@ export const useAIStore = defineStore('ai', () => {
 
   function clearApiKey() {
     delete config.value.apiKey
+    if (config.value.provider !== AIProvider.LM_STUDIO) {
+      const keys = { ...(apiKeys.value || {}) }
+      delete keys[config.value.provider]
+      apiKeys.value = keys
+      apiKeysStorage.save(keys)
+    }
     storage.save(config.value)
   }
 

@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { useAIStore } from '@/stores/ai'
+import {
+  useAIStore,
+  MAX_TOKENS_MIN,
+  MAX_TOKENS_LIMITS,
+  clampMaxTokensForProvider,
+} from '@/stores/ai'
 import { AIProvider } from '@/types'
 
 const aiStore = useAIStore()
@@ -21,6 +26,10 @@ const providerOptions = [
 const isLocalProvider = computed(() => aiStore.currentProvider === AIProvider.LM_STUDIO)
 const needsApiKey = computed(() => !isLocalProvider.value)
 
+// LM Studio (local) allows much higher token limits since it runs on your hardware
+const maxTokensLimit = computed(() => MAX_TOKENS_LIMITS[aiStore.currentProvider] ?? 8192)
+const maxTokensMin = MAX_TOKENS_MIN
+
 watch(
   () => aiStore.currentModel,
   (model) => {
@@ -31,6 +40,12 @@ watch(
 watch(
   () => aiStore.currentProvider,
   (provider) => {
+    apiKeyInput.value = ''
+    showApiKey.value = false
+    maxTokensInput.value = clampMaxTokensForProvider(
+      provider,
+      aiStore.config.maxTokens ?? 2000
+    )
     if (provider === AIProvider.LM_STUDIO) {
       endpointInput.value = aiStore.config.endpoint || 'http://localhost:1234'
       void aiStore.fetchLmStudioModels()
@@ -38,10 +53,6 @@ watch(
   },
   { immediate: true }
 )
-
-// LM Studio (local) allows much higher token limits since it runs on your hardware
-const maxTokensLimit = computed(() => (isLocalProvider.value ? 128000 : 8192))
-const maxTokensMin = 256
 
 function handleProviderChange(event: Event) {
   const target = event.target as HTMLSelectElement
@@ -69,23 +80,33 @@ function handleSaveApiKey() {
 function handleSaveEndpoint() {
   const endpoint = endpointInput.value.trim()
   if (endpoint) {
+    endpointInput.value = endpoint
     aiStore.setEndpoint(endpoint)
     if (isLocalProvider.value) {
       void aiStore.fetchLmStudioModels(endpoint)
     }
+  } else {
+    endpointInput.value = aiStore.config.endpoint || 'http://localhost:1234'
   }
 }
 
 function handleRefreshModels() {
-  if (endpointInput.value.trim()) {
-    aiStore.setEndpoint(endpointInput.value.trim())
+  const endpoint = endpointInput.value.trim()
+  if (endpoint) {
+    aiStore.setEndpoint(endpoint)
+  } else {
+    endpointInput.value = aiStore.config.endpoint || 'http://localhost:1234'
   }
-  void aiStore.fetchLmStudioModels(endpointInput.value.trim() || undefined)
+  void aiStore.fetchLmStudioModels(endpoint || undefined)
 }
 
 function handleSaveManualModel() {
   const model = modelInput.value.trim()
-  if (model && model !== aiStore.currentModel) {
+  if (!model) {
+    modelInput.value = aiStore.currentModel || ''
+    return
+  }
+  if (model !== aiStore.currentModel) {
     aiStore.setModel(model)
   }
 }
@@ -104,10 +125,20 @@ function handleTemperatureChange(event: Event) {
 
 function handleMaxTokensChange(event: Event) {
   const target = event.target as HTMLInputElement
-  let value = parseInt(target.value, 10)
-  // Clamp to valid range
-  value = Math.max(maxTokensMin, Math.min(maxTokensLimit.value, value))
+  const parsed = parseInt(target.value, 10)
+  if (Number.isNaN(parsed)) {
+    const current = clampMaxTokensForProvider(
+      aiStore.currentProvider,
+      aiStore.config.maxTokens ?? 2000
+    )
+    maxTokensInput.value = current
+    target.value = String(current)
+    aiStore.setMaxTokens(current)
+    return
+  }
+  const value = clampMaxTokensForProvider(aiStore.currentProvider, parsed)
   maxTokensInput.value = value
+  target.value = String(value)
   aiStore.setMaxTokens(value)
 }
 </script>

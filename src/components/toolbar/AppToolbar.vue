@@ -56,6 +56,11 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 function handleKeyDown(event: KeyboardEvent) {
   if (event.repeat) return
+  if (event.key === 'Escape' && showSettings.value) {
+    event.preventDefault()
+    showSettings.value = false
+    return
+  }
   if (!(event.ctrlKey || event.metaKey) || !event.shiftKey) return
   if (event.key.toLowerCase() !== 'a') return
   if (isEditableTarget(event.target)) return
