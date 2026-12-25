@@ -1,6 +1,99 @@
 import { AIServiceBase } from './base'
-import type { AIRequest, AIResponse, StreamChunk, AIConfig } from '@/types'
+import type { AIRequest, AIResponse, StreamChunk, AIConfig, AIModel } from '@/types'
 import { AIError, AIErrorCode, AIProvider } from '@/types'
+
+export const DEFAULT_LM_STUDIO_ENDPOINT = 'http://localhost:1234'
+
+/**
+ * Normalize a user-entered LM Studio endpoint to the server root (without /v1)
+ * so both `http://localhost:1234`, `http://localhost:1234/` and
+ * `http://localhost:1234/v1` work consistently.
+ */
+export function normalizeLMStudioEndpoint(endpoint: string): string {
+  let base = endpoint.trim().replace(/\/+$/, '')
+  base = base.replace(/\/v1$/i, '')
+  return base.replace(/\/+$/, '')
+}
+
+function isEmbeddingModel(id: string): boolean {
+  return /embed/i.test(id)
+}
+
+/**
+ * Fetch available model ids from LM Studio's OpenAI-compatible `/v1/models`.
+ */
+export async function fetchLMStudioModels(
+  endpoint: string,
+  signal?: AbortSignal
+): Promise<AIModel[]> {
+  const base = normalizeLMStudioEndpoint(endpoint)
+  if (!base) {
+    throw new AIError(
+      'LM Studio endpoint URL is required',
+      AIErrorCode.INVALID_API_KEY,
+      AIProvider.LM_STUDIO
+    )
+  }
+
+  let response: Response
+  try {
+    response = await fetch(`${base}/v1/models`, { signal })
+  } catch (error) {
+    throw new AIError(
+      `Could not reach LM Studio at ${base}. Make sure the local server is running.`,
+      AIErrorCode.NETWORK_ERROR,
+      AIProvider.LM_STUDIO,
+      error as Error
+    )
+  }
+
+  if (!response.ok) {
+    throw new AIError(
+      `LM Studio returned ${response.status} ${response.statusText || 'error'} from ${base}/v1/models`,
+      AIErrorCode.NETWORK_ERROR,
+      AIProvider.LM_STUDIO
+    )
+  }
+
+  const payload = await response.json().catch(() => null)
+  const raw: unknown = payload?.data
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new AIError(
+      `No models found at ${base}/v1/models. Load a model in LM Studio and try again.`,
+      AIErrorCode.INVALID_MODEL,
+      AIProvider.LM_STUDIO
+    )
+  }
+
+  const ids = raw
+    .map((entry) => {
+      if (entry && typeof entry === 'object' && typeof (entry as { id?: unknown }).id === 'string') {
+        return (entry as { id: string }).id
+      }
+      return null
+    })
+    .filter((id): id is string => !!id)
+
+  if (ids.length === 0) {
+    throw new AIError(
+      `No models found at ${base}/v1/models. Load a model in LM Studio and try again.`,
+      AIErrorCode.INVALID_MODEL,
+      AIProvider.LM_STUDIO
+    )
+  }
+
+  // Prefer chat models, hide embedding models when chat models are available
+  const chatIds = ids.filter((id) => !isEmbeddingModel(id))
+  const orderedIds = chatIds.length > 0 ? chatIds : ids
+
+  return orderedIds.map((id) => ({
+    id,
+    name: id,
+    provider: AIProvider.LM_STUDIO,
+    contextWindow: 8192,
+    supportsStreaming: true,
+  }))
+}
 
 export class LMStudioService extends AIServiceBase {
   private endpoint: string
@@ -17,7 +110,7 @@ export class LMStudioService extends AIServiceBase {
         AIProvider.LM_STUDIO
       )
     }
-    this.endpoint = config.endpoint.replace(/\/$/, '') // Remove trailing slash
+    this.endpoint = normalizeLMStudioEndpoint(config.endpoint)
     this.model = config.model || 'local-model'
     this.temperature = config.temperature ?? 0.7
     this.maxTokens = config.maxTokens ?? 2000

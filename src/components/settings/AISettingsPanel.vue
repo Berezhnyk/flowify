@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useAIStore } from '@/stores/ai'
 import { AIProvider } from '@/types'
 
@@ -8,6 +8,7 @@ const aiStore = useAIStore()
 const showApiKey = ref(false)
 const apiKeyInput = ref('')
 const endpointInput = ref(aiStore.config.endpoint || 'http://localhost:1234')
+const modelInput = ref(aiStore.currentModel || '')
 const temperatureInput = ref(aiStore.config.temperature ?? 0.7)
 const maxTokensInput = ref(aiStore.config.maxTokens ?? 2000)
 
@@ -19,6 +20,24 @@ const providerOptions = [
 
 const isLocalProvider = computed(() => aiStore.currentProvider === AIProvider.LM_STUDIO)
 const needsApiKey = computed(() => !isLocalProvider.value)
+
+watch(
+  () => aiStore.currentModel,
+  (model) => {
+    modelInput.value = model || ''
+  }
+)
+
+watch(
+  () => aiStore.currentProvider,
+  (provider) => {
+    if (provider === AIProvider.LM_STUDIO) {
+      endpointInput.value = aiStore.config.endpoint || 'http://localhost:1234'
+      void aiStore.fetchLmStudioModels()
+    }
+  },
+  { immediate: true }
+)
 
 // LM Studio (local) allows much higher token limits since it runs on your hardware
 const maxTokensLimit = computed(() => (isLocalProvider.value ? 128000 : 8192))
@@ -48,8 +67,26 @@ function handleSaveApiKey() {
 }
 
 function handleSaveEndpoint() {
+  const endpoint = endpointInput.value.trim()
+  if (endpoint) {
+    aiStore.setEndpoint(endpoint)
+    if (isLocalProvider.value) {
+      void aiStore.fetchLmStudioModels(endpoint)
+    }
+  }
+}
+
+function handleRefreshModels() {
   if (endpointInput.value.trim()) {
     aiStore.setEndpoint(endpointInput.value.trim())
+  }
+  void aiStore.fetchLmStudioModels(endpointInput.value.trim() || undefined)
+}
+
+function handleSaveManualModel() {
+  const model = modelInput.value.trim()
+  if (model && model !== aiStore.currentModel) {
+    aiStore.setModel(model)
   }
 }
 
@@ -96,13 +133,70 @@ function handleMaxTokensChange(event: Event) {
 
     <!-- Model Selection -->
     <div class="setting-item">
-      <label class="setting-label">Model</label>
-      <select :value="aiStore.currentModel" @change="handleModelChange" class="select-input">
-        <option v-for="model in aiStore.availableModels" :key="model.id" :value="model.id">
-          {{ model.name }}
-        </option>
-      </select>
-      <p class="setting-description">Select the AI model to use</p>
+      <div class="setting-label-row">
+        <label class="setting-label">Model</label>
+        <button
+          v-if="isLocalProvider"
+          @click="handleRefreshModels"
+          class="btn-secondary btn-small"
+          :disabled="aiStore.lmStudioModelsLoading"
+        >
+          {{ aiStore.lmStudioModelsLoading ? 'Loading…' : 'Refresh' }}
+        </button>
+      </div>
+
+      <template v-if="isLocalProvider">
+        <select
+          :value="aiStore.currentModel"
+          @change="handleModelChange"
+          class="select-input"
+          :disabled="aiStore.lmStudioModelsLoading && aiStore.lmStudioModels.length === 0"
+        >
+          <option
+            v-if="aiStore.lmStudioModels.length === 0 && aiStore.lmStudioModelsLoading"
+            value=""
+            disabled
+          >
+            Loading models…
+          </option>
+          <option v-for="model in aiStore.availableModels" :key="model.id" :value="model.id">
+            {{ model.name }}
+          </option>
+        </select>
+        <p v-if="aiStore.lmStudioModelsError" class="model-error" role="alert">
+          {{ aiStore.lmStudioModelsError }}
+        </p>
+        <p v-else-if="aiStore.lmStudioModelsLoading" class="setting-description">
+          Fetching models from LM Studio…
+        </p>
+        <p v-else-if="aiStore.lmStudioModels.length > 0" class="setting-description">
+          Select a model loaded in LM Studio.
+        </p>
+
+        <div class="manual-model-input">
+          <input
+            v-model="modelInput"
+            type="text"
+            placeholder="Or enter a model id, e.g. meta/muse-glimmer-1.5"
+            class="text-input"
+            @keyup.enter="handleSaveManualModel"
+            @blur="handleSaveManualModel"
+          />
+          <button @click="handleSaveManualModel" class="btn-primary">Use</button>
+        </div>
+        <p class="setting-description">
+          You can type or paste any model id manually, even when LM Studio is offline.
+        </p>
+      </template>
+
+      <template v-else>
+        <select :value="aiStore.currentModel" @change="handleModelChange" class="select-input">
+          <option v-for="model in aiStore.availableModels" :key="model.id" :value="model.id">
+            {{ model.name }}
+          </option>
+        </select>
+        <p class="setting-description">Select the AI model to use</p>
+      </template>
     </div>
 
     <!-- API Key (for OpenAI/Anthropic) -->
@@ -265,6 +359,45 @@ function handleMaxTokensChange(event: Event) {
 
 .setting-item {
   margin-bottom: var(--spacing-lg);
+}
+
+.setting-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-xs);
+}
+
+.setting-label-row .setting-label {
+  margin-bottom: 0;
+}
+
+.btn-small {
+  padding: 2px var(--spacing-sm);
+}
+
+.btn-primary:disabled,
+.btn-secondary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.model-error {
+  margin: var(--spacing-xs) 0 0 0;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  background-color: rgba(239, 68, 68, 0.1);
+  border-left: 3px solid var(--color-error);
+  border-radius: var(--border-radius-sm);
+  font-size: var(--font-size-xs);
+  color: var(--color-error);
+  line-height: 1.4;
+}
+
+.manual-model-input {
+  display: flex;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-sm);
 }
 
 .setting-label {

@@ -2,6 +2,10 @@ import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import { AIProvider, type AIConfig, type AIModel } from '@/types'
 import { useLocalStorage } from '@/composables/useLocalStorage'
+import {
+  DEFAULT_LM_STUDIO_ENDPOINT,
+  fetchLMStudioModels as fetchLMStudioModelsFromApi,
+} from '@/services/ai/lmstudio'
 
 // Available models for each provider
 const AVAILABLE_MODELS: Record<AIProvider, AIModel[]> = {
@@ -51,15 +55,18 @@ const AVAILABLE_MODELS: Record<AIProvider, AIModel[]> = {
       supportsStreaming: true,
     },
   ],
-  [AIProvider.LM_STUDIO]: [
-    {
-      id: 'local-model',
-      name: 'Local Model',
-      provider: AIProvider.LM_STUDIO,
-      contextWindow: 8192,
-      supportsStreaming: true,
-    },
-  ],
+  // LM Studio models are discovered at runtime from the endpoint's /v1/models
+  [AIProvider.LM_STUDIO]: [],
+}
+
+function createLocalModel(id: string, suffix = ''): AIModel {
+  return {
+    id,
+    name: `${id}${suffix}`,
+    provider: AIProvider.LM_STUDIO,
+    contextWindow: 8192,
+    supportsStreaming: true,
+  }
 }
 
 interface AISettings {
@@ -86,6 +93,10 @@ export const useAIStore = defineStore('ai', () => {
   // State
   const config = ref<AIConfig>(storage.data.value)
   const settings = ref<AISettings>(settingsStorage.data.value)
+  const lmStudioModels = ref<AIModel[]>([])
+  const lmStudioModelsLoading = ref(false)
+  const lmStudioModelsError = ref<string | null>(null)
+  let lmStudioFetchId = 0
 
   // Getters
   const isConfigured = computed(() => {
@@ -97,19 +108,70 @@ export const useAIStore = defineStore('ai', () => {
 
   const currentProvider = computed(() => config.value.provider)
   const currentModel = computed(() => config.value.model)
-  const availableModels = computed(() => AVAILABLE_MODELS[config.value.provider] || [])
+  const availableModels = computed(() => {
+    if (config.value.provider === AIProvider.LM_STUDIO) {
+      if (lmStudioModels.value.length > 0) {
+        if (
+          config.value.model &&
+          !lmStudioModels.value.some((model) => model.id === config.value.model)
+        ) {
+          return [createLocalModel(config.value.model, ' (custom)'), ...lmStudioModels.value]
+        }
+        return lmStudioModels.value
+      }
+      if (config.value.model) {
+        return [createLocalModel(config.value.model)]
+      }
+      return AVAILABLE_MODELS[AIProvider.LM_STUDIO]
+    }
+    return AVAILABLE_MODELS[config.value.provider] || []
+  })
   const separateConversationsPerTab = computed(() => settings.value.separateConversationsPerTab)
 
   // Actions
   function setProvider(provider: AIProvider) {
     config.value.provider = provider
-    // Set default model for provider
+    // Set default model for providers with a static model list
     const models = AVAILABLE_MODELS[provider]
     const firstModel = models?.[0]
     if (firstModel) {
       config.value.model = firstModel.id
     }
     storage.save(config.value)
+  }
+
+  async function fetchLmStudioModels(endpoint?: string) {
+    const targetEndpoint = (endpoint ?? config.value.endpoint ?? DEFAULT_LM_STUDIO_ENDPOINT).trim()
+    const fetchId = ++lmStudioFetchId
+    lmStudioModelsLoading.value = true
+    lmStudioModelsError.value = null
+
+    try {
+      const models = await fetchLMStudioModelsFromApi(
+        targetEndpoint || DEFAULT_LM_STUDIO_ENDPOINT
+      )
+      if (fetchId !== lmStudioFetchId) return
+      lmStudioModels.value = models
+
+      const firstModel = models[0]
+      if (
+        config.value.provider === AIProvider.LM_STUDIO &&
+        firstModel &&
+        !models.some((model) => model.id === config.value.model)
+      ) {
+        config.value.model = firstModel.id
+        storage.save(config.value)
+      }
+    } catch (error) {
+      if (fetchId !== lmStudioFetchId) return
+      lmStudioModels.value = []
+      lmStudioModelsError.value =
+        error instanceof Error ? error.message : 'Failed to fetch models from LM Studio'
+    } finally {
+      if (fetchId === lmStudioFetchId) {
+        lmStudioModelsLoading.value = false
+      }
+    }
   }
 
   function setModel(modelId: string) {
@@ -156,6 +218,9 @@ export const useAIStore = defineStore('ai', () => {
     // State
     config,
     settings,
+    lmStudioModels,
+    lmStudioModelsLoading,
+    lmStudioModelsError,
 
     // Getters
     isConfigured,
@@ -166,6 +231,7 @@ export const useAIStore = defineStore('ai', () => {
 
     // Actions
     setProvider,
+    fetchLmStudioModels,
     setModel,
     setApiKey,
     setEndpoint,
